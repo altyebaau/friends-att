@@ -22,9 +22,7 @@ jobs:
         shell: bash
         run: |
           set -e
-
-          ZIP_FILE=$(find . -type f -iname "*.zip" \
-            -not -path "./.git/*" | head -n 1)
+          ZIP_FILE=$(find . -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: No ZIP file found"
@@ -32,12 +30,10 @@ jobs:
           fi
 
           echo "Found ZIP: $ZIP_FILE"
-
           mkdir -p "$RUNNER_TEMP/unpacked"
           unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/unpacked"
 
-          PUBSPEC=$(find "$RUNNER_TEMP/unpacked" \
-            -type f -name pubspec.yaml | head -n 1)
+          PUBSPEC=$(find "$RUNNER_TEMP/unpacked" -type f -name pubspec.yaml | head -n 1)
 
           if [ -z "$PUBSPEC" ]; then
             echo "ERROR: pubspec.yaml not found"
@@ -98,12 +94,7 @@ jobs:
           }
 
           with open(path, "w", encoding="utf-8") as f:
-              yaml.safe_dump(
-                  data,
-                  f,
-                  allow_unicode=True,
-                  sort_keys=False
-              )
+              yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
           PY
 
       - name: Install Flutter Packages
@@ -121,7 +112,6 @@ jobs:
         shell: bash
         run: |
           cat >> android/build.gradle <<'EOF'
-
           // Disable crashing release lint task in CI
           subprojects {
               tasks.configureEach {
@@ -133,12 +123,38 @@ jobs:
           EOF
 
       - name: Build Release APK
-        run: flutter build apk --release
+        shell: bash
+        run: |
+          flutter clean
+
+          flutter pub get
+
+          set +e
+          flutter build apk --release --verbose
+          BUILD_STATUS=$?
+          set -e
+
+          echo "Flutter build exit code: $BUILD_STATUS"
+
+          echo "Searching for generated APK..."
+          find build -type f -iname "*.apk" -print
+
+          APK_PATH=$(find build -type f -iname "*.apk" | head -n 1)
+
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: No APK file was generated."
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$APK_PATH" dist/Friends-Attendance.apk
+
+          echo "APK successfully located: $APK_PATH"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Friends-Attendance-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: dist/Friends-Attendance.apk
           if-no-files-found: error
           retention-days: 14

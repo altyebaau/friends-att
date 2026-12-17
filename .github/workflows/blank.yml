@@ -33,6 +33,10 @@ jobs:
       - name: تحديد جذر المشروع
         shell: bash
         run: |
+          # المشروع مرفوع كملف zip: فكّ الضغط أولاً
+          if [ ! -f pubspec.yaml ] && ls ./*.zip >/dev/null 2>&1; then
+            for z in ./*.zip; do unzip -q -o "$z"; done
+          fi
           if [ ! -f pubspec.yaml ]; then
             FOUND=$(find . -name pubspec.yaml -not -path './.*' -not -path '*/.*/*' | head -n1)
             if [ -z "$FOUND" ]; then
@@ -79,6 +83,10 @@ jobs:
       - name: تحديد جذر المشروع
         shell: bash
         run: |
+          # المشروع مرفوع كملف zip: فكّ الضغط أولاً
+          if [ ! -f pubspec.yaml ] && ls ./*.zip >/dev/null 2>&1; then
+            for z in ./*.zip; do unzip -q -o "$z"; done
+          fi
           if [ ! -f pubspec.yaml ]; then
             FOUND=$(find . -name pubspec.yaml -not -path './.*' -not -path '*/.*/*' | head -n1)
             if [ -z "$FOUND" ]; then
@@ -134,6 +142,10 @@ jobs:
       - name: تحديد جذر المشروع
         shell: bash
         run: |
+          # المشروع مرفوع كملف zip: فكّ الضغط أولاً
+          if [ ! -f pubspec.yaml ] && ls ./*.zip >/dev/null 2>&1; then
+            for z in ./*.zip; do unzip -q -o "$z"; done
+          fi
           if [ ! -f pubspec.yaml ]; then
             FOUND=$(find . -name pubspec.yaml -not -path './.*' -not -path '*/.*/*' | head -n1)
             if [ -z "$FOUND" ]; then

@@ -80,11 +80,37 @@ jobs:
       - name: Apply App Configuration
         run: python3 tool/apply_platform_config.py
 
+      - name: Configure Android Only Icons
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import yaml
+
+          path = "pubspec.yaml"
+
+          with open(path, "r", encoding="utf-8") as f:
+              data = yaml.safe_load(f)
+
+          data["flutter_launcher_icons"] = {
+              "android": True,
+              "ios": False,
+              "image_path": "assets/icon/app_icon.png"
+          }
+
+          with open(path, "w", encoding="utf-8") as f:
+              yaml.safe_dump(
+                  data,
+                  f,
+                  allow_unicode=True,
+                  sort_keys=False
+              )
+          PY
+
       - name: Install Flutter Packages
         run: flutter pub get
 
-      - name: Generate App Icon
-        run: dart run flutter_launcher_icons
+      - name: Generate Android App Icon
+        run: dart run flutter_launcher_icons -f pubspec.yaml
 
       - name: Skip Tests Temporarily
         run: |

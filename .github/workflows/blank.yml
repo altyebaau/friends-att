@@ -3,7 +3,7 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ["v*"]          # مثال: git tag v1.0.0 && git push --tags  → إصدار تلقائي
+    tags: ["v*"]
     paths-ignore: ["**.md"]
   pull_request:
     paths-ignore: ["**.md"]
@@ -20,18 +20,31 @@ env:
   FLUTTER_CHANNEL: stable
   CREATE_ARGS: --platforms=android,ios --org com.friendsattendance --project-name friends_attendance .
 
-# مشروع Flutter داخل المجلد fa/ (إن نقلته إلى جذر المستودع احذف سطر working-directory
-# من كل job، واحذف البادئة fa/ من مسارات رفع الملفات).
+# كل job يبدأ بخطوة "تحديد جذر المشروع": تبحث عن pubspec.yaml أينما كان في المستودع
+# وتنسخ المشروع إلى جذر مساحة العمل، فتعمل بقية الخطوات من الجذر مباشرة.
 jobs:
   test:
     name: تحليل واختبارات
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: fa
     steps:
       - uses: actions/checkout@v4
+
+      - name: تحديد جذر المشروع
+        shell: bash
+        run: |
+          if [ ! -f pubspec.yaml ]; then
+            FOUND=$(find . -name pubspec.yaml -not -path './.*' -not -path '*/.*/*' | head -n1)
+            if [ -z "$FOUND" ]; then
+              echo "::error::pubspec.yaml غير موجود في المستودع. محتويات المستودع:"
+              find . -maxdepth 3 -not -path './.git/*' | sort
+              exit 1
+            fi
+            DIR=$(dirname "$FOUND")
+            echo "المشروع داخل: $DIR"
+            rsync -a --exclude='.github' --exclude='.git' "$DIR"/ ./
+          fi
+          ls -la
 
       - uses: subosito/flutter-action@v2
         with:
@@ -52,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: coverage
-          path: fa/coverage/lcov.info
+          path: coverage/lcov.info
           retention-days: 7
 
   android:
@@ -60,11 +73,21 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: fa
     steps:
       - uses: actions/checkout@v4
+
+      - name: تحديد جذر المشروع
+        shell: bash
+        run: |
+          if [ ! -f pubspec.yaml ]; then
+            FOUND=$(find . -name pubspec.yaml -not -path './.*' -not -path '*/.*/*' | head -n1)
+            if [ -z "$FOUND" ]; then
+              echo "::error::pubspec.yaml غير موجود في المستودع."
+              find . -maxdepth 3 -not -path './.git/*' | sort
+              exit 1
+            fi
+            rsync -a --exclude='.github' --exclude='.git' "$(dirname "$FOUND")"/ ./
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -97,7 +120,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: friends-attendance-apk
-          path: fa/${{ steps.rename.outputs.apk }}
+          path: ${{ steps.rename.outputs.apk }}
           retention-days: 30
 
   ios:
@@ -105,11 +128,21 @@ jobs:
     needs: test
     runs-on: macos-latest
     timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: fa
     steps:
       - uses: actions/checkout@v4
+
+      - name: تحديد جذر المشروع
+        shell: bash
+        run: |
+          if [ ! -f pubspec.yaml ]; then
+            FOUND=$(find . -name pubspec.yaml -not -path './.*' -not -path '*/.*/*' | head -n1)
+            if [ -z "$FOUND" ]; then
+              echo "::error::pubspec.yaml غير موجود في المستودع."
+              find . -maxdepth 3 -not -path './.git/*' | sort
+              exit 1
+            fi
+            rsync -a --exclude='.github' --exclude='.git' "$(dirname "$FOUND")"/ ./
+          fi
 
       - uses: subosito/flutter-action@v2
         with:
@@ -133,7 +166,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: friends-attendance-ios-unsigned
-          path: fa/Runner-unsigned.zip
+          path: Runner-unsigned.zip
           retention-days: 30
 
   release:

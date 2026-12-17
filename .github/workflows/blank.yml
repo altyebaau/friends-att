@@ -1,160 +1,158 @@
-
-name: Friends Attendance - APK Builder
+name: Build
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]          # مثال: git tag v1.0.0 && git push --tags  → إصدار تلقائي
+    paths-ignore: ["**.md"]
+  pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
+
+# إلغاء التشغيل القديم عند دفع تعديل جديد على نفس الفرع
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
+env:
+  FLUTTER_CHANNEL: stable
+  CREATE_ARGS: --platforms=android,ios --org com.friendsattendance --project-name friends_attendance .
+
 jobs:
-  build-android:
+  test:
+    name: تحليل واختبارات
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-
+    timeout-minutes: 20
     steps:
-      - name: Download Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Extract Flutter Project
-        shell: bash
-        run: |
-          set -e
-          ZIP_FILE=$(find . -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP file found"
-            exit 1
-          fi
+      # مطلوبة لاختبارات sqflite_common_ffi
+      - name: تثبيت SQLite
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
 
-          echo "Found ZIP: $ZIP_FILE"
-          mkdir -p "$RUNNER_TEMP/unpacked"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/unpacked"
+      - run: flutter pub get
 
-          PUBSPEC=$(find "$RUNNER_TEMP/unpacked" -type f -name pubspec.yaml | head -n 1)
+      - name: تحليل الكود
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-          if [ -z "$PUBSPEC" ]; then
-            echo "ERROR: pubspec.yaml not found"
-            exit 1
-          fi
+      - name: الاختبارات (وحدة + خادم + 50 تسجيلاً متزامناً)
+        run: flutter test --coverage
 
-          PROJECT_DIR="${PUBSPEC%/pubspec.yaml}"
+      - name: رفع تقرير التغطية
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          retention-days: 7
 
-          rsync -a \
-            --exclude='.git/' \
-            --exclude='.github/' \
-            "$PROJECT_DIR/" "$GITHUB_WORKSPACE/"
+  android:
+    name: بناء Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
 
-          test -f pubspec.yaml
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
-      - name: Install Dependencies
+      - name: توليد مجلدات المنصات وتطبيق الإعدادات
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev
+          flutter create ${{ env.CREATE_ARGS }}
+          python3 tool/apply_platform_config.py
 
-      - name: Generate Android Platform
+      - run: flutter pub get
+      - run: dart run flutter_launcher_icons
+
+      - name: بناء APK
+        run: flutter build apk --release
+
+      - name: تسمية الملف حسب الإصدار
+        id: rename
         run: |
-          flutter create \
-            --platforms=android \
-            --org com.friendsattendance \
-            --project-name friends_attendance .
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)
+          cp build/app/outputs/flutter-apk/app-release.apk "friends-attendance-${VERSION}.apk"
+          echo "apk=friends-attendance-${VERSION}.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Apply App Configuration
-        run: python3 tool/apply_platform_config.py
-
-      - name: Configure Android Only Icons
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import yaml
-
-          path = "pubspec.yaml"
-
-          with open(path, "r", encoding="utf-8") as f:
-              data = yaml.safe_load(f)
-
-          data["flutter_launcher_icons"] = {
-              "android": True,
-              "ios": False,
-              "image_path": "assets/icon/app_icon.png"
-          }
-
-          with open(path, "w", encoding="utf-8") as f:
-              yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
-          PY
-
-      - name: Install Flutter Packages
-        run: flutter pub get
-
-      - name: Generate Android App Icon
-        run: dart run flutter_launcher_icons -f pubspec.yaml
-
-      - name: Skip Tests Temporarily
-        run: |
-          echo "Tests skipped temporarily."
-          echo "Continuing to APK build."
-
-      - name: Disable Broken Android Release Lint
-        shell: bash
-        run: |
-          cat >> android/build.gradle <<'EOF'
-          // Disable crashing release lint task in CI
-          subprojects {
-              tasks.configureEach {
-                  if (name == "lintVitalAnalyzeRelease") {
-                      enabled = false
-                  }
-              }
-          }
-          EOF
-
-      - name: Build Release APK
-        shell: bash
-        run: |
-          flutter clean
-
-          flutter pub get
-
-          set +e
-          flutter build apk --release --verbose
-          BUILD_STATUS=$?
-          set -e
-
-          echo "Flutter build exit code: $BUILD_STATUS"
-
-          echo "Searching for generated APK..."
-          find build -type f -iname "*.apk" -print
-
-          APK_PATH=$(find build -type f -iname "*.apk" | head -n 1)
-
-          if [ -z "$APK_PATH" ]; then
-            echo "ERROR: No APK file was generated."
-            exit 1
-          fi
-
-          mkdir -p dist
-          cp "$APK_PATH" dist/Friends-Attendance.apk
-
-          echo "APK successfully located: $APK_PATH"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: Friends-Attendance-APK
-          path: dist/Friends-Attendance.apk
-          if-no-files-found: error
-          retention-days: 14
+          name: friends-attendance-apk
+          path: ${{ steps.rename.outputs.apk }}
+          retention-days: 30
+
+  ios:
+    name: بناء iOS (غير موقّع)
+    needs: test
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: توليد مجلدات المنصات وتطبيق الإعدادات
+        run: |
+          flutter create ${{ env.CREATE_ARGS }}
+          python3 tool/apply_platform_config.py
+
+      - run: flutter pub get
+      - run: dart run flutter_launcher_icons
+
+      - name: بناء iOS بدون توقيع
+        run: flutter build ios --release --no-codesign
+
+      - name: ضغط Runner.app
+        run: cd build/ios/iphoneos && zip -r ../../../Runner-unsigned.zip Runner.app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: friends-attendance-ios-unsigned
+          path: Runner-unsigned.zip
+          retention-days: 30
+
+  release:
+    name: إنشاء إصدار على GitHub
+    # يعمل فقط عند دفع وسم مثل v1.0.0
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: friends-attendance-apk
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: friends-attendance-ios-unsigned
+          path: dist
+
+      - name: نشر الإصدار
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/* \
+            --repo "${{ github.repository }}" \
+            --title "${{ github.ref_name }}" \
+            --generate-notes
